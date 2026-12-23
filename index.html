@@ -30,7 +30,7 @@ dialog::backdrop{background:#000b}
 #mini{width:45%;border-radius:8px}
 /* pré-visualização sempre à vista */
 main>section:last-of-type{position:sticky;top:16px}
-#cromo{display:block;width:auto;max-width:100%;max-height:calc(100vh - 32px);margin:auto}
+#cromo{border-radius:0;display:block;width:auto;max-width:100%;max-height:calc(100vh - 32px);margin:auto}
 @media (max-width:700px){
   main{display:flex;flex-direction:column;align-items:stretch;gap:16px}
   main>section:last-of-type{order:-1;top:0;z-index:2;background:var(--bg);padding:8px 0}
@@ -75,13 +75,13 @@ fieldset{margin:0 0 18px;padding:12px;border:1px solid var(--linha);border-radiu
     <input type="file" id="ficheiro" accept=".json,application/json" hidden>
   </fieldset>
 </section>
-<section><canvas id="cromo" width="744" height="1039" aria-label="Pré-visualização do cromo"></canvas></section>
+<section><canvas id="cromo" width="827" height="1110" aria-label="Pré-visualização do cromo"></canvas></section>
 </main>
 <dialog id="janela" aria-label="Recortar fotografia">
   <p>Arrasta a foto para a posicionar e usa o zoom.</p>
   <div class="vistas">
     <canvas id="recorte" width="456" height="666"></canvas>
-    <canvas id="mini" width="248" height="346" aria-label="Pré-visualização"></canvas>
+    <canvas id="mini" width="248" height="333" aria-label="Pré-visualização"></canvas>
   </div>
   <label>Zoom <input type="range" id="zoom" min="1" max="4" step="0.01" value="1"></label>
   <div class="vistas"><button type="button" id="cancelar">Cancelar</button><button type="button" id="aplicar">Aplicar</button></div>
@@ -110,8 +110,10 @@ grao.width = 744; grao.height = 1039;
 }
 function circulo(x,y,r,cor){ g.beginPath(); g.arc(x,y,r,0,7); g.fillStyle = cor; g.fill(); }
 
-// bleed de 3 mm a 300 dpi: corte 744x1039 (63x88 mm), ficheiro 815x1110 (69x94 mm)
-const BLEED = 35, SOBRA = 36;
+// a 300 dpi: corte 756x1039 (64x88 mm), ficheiro 827x1110 (70x94 mm, 3 mm de sangria em cada lado)
+// o desenho (744 de largura) fica centrado no cromo, por isso começa 41 px à direita e 35 px abaixo
+const SOBRA = 42;   // quanto o desenho tem de se prolongar para chegar às bordas do ficheiro
+const MARGEM = 36;  // margem extra da imagem de fundo, para a sangria
 // repete a imagem em espelho para lá das margens de corte
 function espelhado(img, b){
   const lados = b ? [-1,0,1] : [0];
@@ -123,8 +125,9 @@ function espelhado(img, b){
     g.restore();
   }
 }
-function desenhar(b = 0){
-  if(typeof b !== 'number') b = 0; // chamadas vindas de eventos
+function desenhar(guias){
+  const b = SOBRA;
+  g.save(); g.translate(41,35);
   const fundo = $('c1').value, papel = $('c2').value, tinta = $('c3').value;
   const nome = $('nome').value || 'Nome do jogador';
   const n = $('numero').value, r = acaso(42);
@@ -136,9 +139,7 @@ function desenhar(b = 0){
     if(b) g.fillRect(x, y-1039, w, Math.min(h, 1039-y)); // textura na margem de cima
   }
   const tipo = $('riscas').value;
-  if(tipo === 'imagem' && cenario){
-    espelhado(cenario, b);
-  }
+  if(tipo === 'imagem' && cenario) g.drawImage(cenario, -6-MARGEM, -MARGEM);
   g.save(); g.fillStyle = $('c7').value;
   if(tipo === 'blocos') [[260,200],[580,200]].forEach(([y,h]) => [0,678].forEach(x => g.fillRect(x ? x : -b, y, 66+b, h)));
   if(tipo === 'metade') g.fillRect(372,-b,372+b,1039+2*b);
@@ -230,6 +231,18 @@ function desenhar(b = 0){
   // grão de impressão antiga
   g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .07;
   espelhado(grao, b); g.restore();
+  g.restore();
+  if(guias !== false) desenharGuias(); // o false só é usado no descarregar
+}
+// linhas de corte, onde começa a sangria; só no ecrã, não saem no PNG
+function desenharGuias(){
+  g.save();
+  g.beginPath();
+  for(const x of [35, 791]){ g.moveTo(x,0); g.lineTo(x,1110); }
+  for(const y of [35, 1074]){ g.moveTo(0,y); g.lineTo(827,y); }
+  g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
+  g.setLineDash([10,8]); g.strokeStyle = '#e6007e'; g.stroke();
+  g.restore();
 }
 
 $('simbolo').addEventListener('change', ev => {
@@ -246,24 +259,34 @@ let original = null, posto = {z:1,x:0,y:0}, novo, arrasto = null;
 const rc = $('recorte'), rg = rc.getContext('2d');
 
 let fundoOriginal = null, fundoPosto = {z:1,x:0,y:0}, modo = 'foto';
-function recortada(img, q, W = 456, H = 666){
+function recortada(img, q, W = 456, H = 666, M = 0){
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = W+2*M; c.height = H+2*M;
   const e = Math.max(W/img.width, H/img.height) * q.z;
   const w = img.width*e, h = img.height*e;
   q.x = Math.max(-(w-W)/2, Math.min((w-W)/2, q.x));
   q.y = Math.max(-(h-H)/2, Math.min((h-H)/2, q.y));
-  c.getContext('2d').drawImage(img, (W-w)/2+q.x, (H-h)/2+q.y, w, h);
+  const k = c.getContext('2d'), dx = (W-w)/2+q.x, dy = (H-h)/2+q.y;
+  // usa a imagem real para lá do corte; onde ela acaba, reflete a borda
+  const lados = (d, t, T) => M ? [0, ...(d <= .5 ? [-1] : []), ...(d+t >= T-.5 ? [1] : [])] : [0];
+  for(const i of lados(dx,w,W)) for(const j of lados(dy,h,H)){
+    k.save();
+    k.translate(M+dx+(i > 0 ? 2*w : 0), M+dy+(j > 0 ? 2*h : 0));
+    k.scale(i ? -1 : 1, j ? -1 : 1);
+    k.drawImage(img, 0, 0, w, h);
+    k.restore();
+  }
   return c;
 }
-const cortar = () => modo === 'fundo' ? recortada(novo.img, novo, 744, 1039) : recortada(novo.img, novo);
+const cortar = () => modo === 'fundo' ? recortada(novo.img, novo, 756, 1039, MARGEM) : recortada(novo.img, novo);
 function rever(){
   const c = cortar(), antes = [pessoa, cenario, $('riscas').value];
-  if(rc.width !== c.width || rc.height !== c.height){ rc.width = c.width; rc.height = c.height; }
-  rg.clearRect(0,0,c.width,c.height); rg.drawImage(c,0,0);
+  const m = modo === 'fundo' ? MARGEM : 0; // a janela mostra só o que fica depois do corte
+  if(rc.width !== c.width-2*m || rc.height !== c.height-2*m){ rc.width = c.width-2*m; rc.height = c.height-2*m; }
+  rg.clearRect(0,0,rc.width,rc.height); rg.drawImage(c,-m,-m);
   if(modo === 'fundo'){ cenario = c; $('riscas').value = 'imagem'; } else pessoa = c;
   desenhar();
-  $('mini').getContext('2d').drawImage(cv,0,0,248,346);
+  $('mini').getContext('2d').drawImage(cv,0,0,248,333);
   [pessoa, cenario, $('riscas').value] = antes; desenhar();
 }
 function abrir(img, q, qual = 'foto'){
@@ -345,19 +368,15 @@ async function com300dpi(blob){
   return new Blob([dados.subarray(0,33), bloco, dados.subarray(33)], {type:'image/png'});
 }
 $('descarregar').addEventListener('click', () => {
-  const final = document.createElement('canvas');
-  final.width = 815; final.height = 1110;
-  cv.width = 815; cv.height = 1110;
-  g.save(); g.translate(BLEED,BLEED); desenhar(SOBRA); g.restore();
-  final.getContext('2d').drawImage(cv,0,0);
-  cv.width = 744; cv.height = 1039; desenhar();
-  final.toBlob(async blob => {
+  desenhar(false); // sem guias
+  cv.toBlob(async blob => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await com300dpi(blob));
     a.download = `cromo-${$('nome').value || 'jogador'}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
+  desenhar(); // o toBlob já copiou a imagem; repõe as guias
 });
 
 // memória do último cromo (fica guardada neste browser)
@@ -416,7 +435,7 @@ async function recuperar(){
     if(!d) return;
     CAMPOS.forEach(id => { if(d.campos[id] != null) $(id).value = d.campos[id]; });
     if(d.simboloURL){ simboloURL = d.simboloURL; emblema = await abrirImagem(simboloURL); }
-    if(d.cenarioURL){ cenarioURL = d.cenarioURL; fundoOriginal = await abrirImagem(cenarioURL); fundoPosto = d.fundoPosto || fundoPosto; cenario = recortada(fundoOriginal, fundoPosto, 744, 1039); $('ajustarfundo').disabled = false; }
+    if(d.cenarioURL){ cenarioURL = d.cenarioURL; fundoOriginal = await abrirImagem(cenarioURL); fundoPosto = d.fundoPosto || fundoPosto; cenario = recortada(fundoOriginal, fundoPosto, 756, 1039, MARGEM); $('ajustarfundo').disabled = false; }
     if(d.fotoURL){
       fotoURL = d.fotoURL; posto = d.posto;
       original = await abrirImagem(fotoURL);
@@ -454,7 +473,7 @@ $('ficheiro').addEventListener('change', async ev => {
     emblema = simb; simboloURL = simb ? d.simboloURL : null;
     fundoOriginal = fundo; cenarioURL = fundo ? d.cenarioURL : null;
     fundoPosto = {z:1,x:0,y:0, ...d.fundoPosto};
-    cenario = fundo ? recortada(fundo, fundoPosto, 744, 1039) : null;
+    cenario = fundo ? recortada(fundo, fundoPosto, 756, 1039, MARGEM) : null;
     $('ajustarfundo').disabled = !fundo;
     $('simbolo').value = '';
     desenhar(); guardar();
