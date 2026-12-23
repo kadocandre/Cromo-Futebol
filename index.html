@@ -110,23 +110,38 @@ grao.width = 744; grao.height = 1039;
 }
 function circulo(x,y,r,cor){ g.beginPath(); g.arc(x,y,r,0,7); g.fillStyle = cor; g.fill(); }
 
-function desenhar(){
+// bleed de 3 mm a 300 dpi: corte 744x1039 (63x88 mm), ficheiro 815x1110 (69x94 mm)
+const BLEED = 35, SOBRA = 36;
+// repete a imagem em espelho para lá das margens de corte
+function espelhado(img, b){
+  const lados = b ? [-1,0,1] : [0];
+  for(const i of lados) for(const j of lados){
+    g.save();
+    g.translate(i > 0 ? 1488 : 0, j > 0 ? 2078 : 0);
+    g.scale(i ? -1 : 1, j ? -1 : 1);
+    g.drawImage(img,0,0,744,1039);
+    g.restore();
+  }
+}
+function desenhar(b = 0){
+  if(typeof b !== 'number') b = 0; // chamadas vindas de eventos
   const fundo = $('c1').value, papel = $('c2').value, tinta = $('c3').value;
   const nome = $('nome').value || 'Nome do jogador';
   const n = $('numero').value, r = acaso(42);
-  g.fillStyle = fundo; g.fillRect(0,0,744,1039);
+  g.fillStyle = fundo; g.fillRect(-b,-b,744+2*b,1039+2*b);
   for(let i=0;i<90;i++){
     g.fillStyle = r()<.7 ? '#00000026' : '#ffffff0b';
-    g.fillRect(r()*784-100, r()*1039, 60+r()*280, 8+r()*90);
+    const x = r()*784-100, y = r()*1039, w = 60+r()*280, h = 8+r()*90;
+    g.fillRect(x,y,w,h);
+    if(b) g.fillRect(x, y-1039, w, Math.min(h, 1039-y)); // textura na margem de cima
   }
   const tipo = $('riscas').value;
   if(tipo === 'imagem' && cenario){
-    const e = Math.max(744/cenario.width, 1039/cenario.height);
-    g.drawImage(cenario, 372-cenario.width*e/2, 519.5-cenario.height*e/2, cenario.width*e, cenario.height*e);
+    espelhado(cenario, b);
   }
   g.save(); g.fillStyle = $('c7').value;
-  if(tipo === 'blocos') [[260,200],[580,200]].forEach(([y,h]) => [0,678].forEach(x => g.fillRect(x,y,66,h)));
-  if(tipo === 'metade') g.fillRect(372,0,372,1039);
+  if(tipo === 'blocos') [[260,200],[580,200]].forEach(([y,h]) => [0,678].forEach(x => g.fillRect(x ? x : -b, y, 66+b, h)));
+  if(tipo === 'metade') g.fillRect(372,-b,372+b,1039+2*b);
   if(['v','h','d','faixa'].includes(tipo)){
     if(tipo === 'd' || tipo === 'faixa'){ g.translate(372,519.5); g.rotate(Math.PI/4); g.translate(-372,-519.5); }
     if(tipo === 'faixa') g.fillRect(232,-400,280,1840);
@@ -214,7 +229,7 @@ function desenhar(){
   }
   // grão de impressão antiga
   g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .07;
-  g.drawImage(grao,0,0,744,1039); g.restore();
+  espelhado(grao, b); g.restore();
 }
 
 $('simbolo').addEventListener('change', ev => {
@@ -315,13 +330,35 @@ $('ajustarfundo').addEventListener('click', () => abrir(fundoOriginal, fundoPost
 
 ['nome','posicao','numero','c1','c2','c3','c4','c6','c7','estilo','estrelas','riscas'].forEach(id => $(id).addEventListener('input', desenhar));
 
-$('descarregar').addEventListener('click', () => cv.toBlob(b => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(b);
-  a.download = `cromo-${$('nome').value || 'jogador'}.png`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}));
+// grava os 300 dpi no PNG, para a gráfica o abrir com o tamanho certo
+async function com300dpi(blob){
+  const dados = new Uint8Array(await blob.arrayBuffer());
+  const bloco = new Uint8Array(21), v = new DataView(bloco.buffer);
+  v.setUint32(0,9); bloco.set([112,72,89,115],4); // pHYs
+  v.setUint32(8,11811); v.setUint32(12,11811); bloco[16] = 1;
+  let crc = -1;
+  for(const byte of bloco.subarray(4,17)){
+    crc ^= byte;
+    for(let k=0;k<8;k++) crc = crc>>>1 ^ (crc&1 ? 0xedb88320 : 0);
+  }
+  v.setUint32(17, ~crc>>>0);
+  return new Blob([dados.subarray(0,33), bloco, dados.subarray(33)], {type:'image/png'});
+}
+$('descarregar').addEventListener('click', () => {
+  const final = document.createElement('canvas');
+  final.width = 815; final.height = 1110;
+  cv.width = 815; cv.height = 1110;
+  g.save(); g.translate(BLEED,BLEED); desenhar(SOBRA); g.restore();
+  final.getContext('2d').drawImage(cv,0,0);
+  cv.width = 744; cv.height = 1039; desenhar();
+  final.toBlob(async blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await com300dpi(blob));
+    a.download = `cromo-${$('nome').value || 'jogador'}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+});
 
 // memória do último cromo (fica guardada neste browser)
 const CHAVE = 'ultimo-cromo', CAMPOS = ['nome','posicao','numero','c1','c2','c3','c4','c6','c7','estilo','estrelas','riscas'];
@@ -433,7 +470,7 @@ $('novo').addEventListener('click', async () => {
 });
 recuperar();
 desenhar();
-['40px "IM Fell English SC"','italic 800 40px "Barlow Condensed"','500 20px "Barlow Condensed"'].forEach(f => document.fonts.load(f).then(desenhar));
+['40px "IM Fell English SC"','italic 800 40px "Barlow Condensed"','500 20px "Barlow Condensed"'].forEach(f => document.fonts.load(f).then(() => desenhar()));
 </script>
 </body>
 </html>
