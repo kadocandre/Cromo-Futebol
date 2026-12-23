@@ -77,6 +77,12 @@ fieldset{margin:0 0 18px;padding:12px;border:1px solid var(--linha);border-radiu
 </section>
 <section><canvas id="cromo" width="827" height="1110" aria-label="Pré-visualização do cromo"></canvas></section>
 </main>
+<dialog id="nomear" aria-label="Exportar definições">
+  <form method="dialog">
+    <label>Nome do ficheiro <input type="text" id="nomeficheiro" maxlength="60" placeholder="definicoes"></label>
+    <div class="vistas"><button value="exportar" style="order:2">Exportar</button><button value="cancelar" formnovalidate>Cancelar</button></div>
+  </form>
+</dialog>
 <dialog id="janela" aria-label="Recortar fotografia">
   <p>Arrasta a foto para a posicionar e usa o zoom.</p>
   <div class="vistas">
@@ -197,8 +203,6 @@ function desenhar(guias){
   g.restore();
   if(posicao){
     g.textAlign = 'center'; g.font = `500 22px ${D}`;
-    const larg = Math.min(g.measureText(posicao).width, 250) + 30;
-    g.beginPath(); g.roundRect(360-larg/2, 933, larg, 29, 15); g.fillStyle = $('c4').value; g.fill();
     g.fillStyle = '#f8f5ec'; g.fillText(posicao, 360, 955, 250);
   }
   g.restore();
@@ -450,11 +454,19 @@ CAMPOS.forEach(id => $(id).addEventListener('input', guardar));
 // definições: o aspeto do cromo, sem os dados do jogador
 const DEF = ['estrelas','riscas','c1','c2','c3','c4','c6','c7','estilo'];
 $('exportar').addEventListener('click', () => {
+  $('nomeficheiro').value = '';
+  $('nomear').returnValue = ''; // fechar com Esc não exporta
+  $('nomear').showModal();
+});
+$('nomear').addEventListener('close', () => {
+  if($('nomear').returnValue !== 'exportar') return;
+  // tira os caracteres que não podem entrar num nome de ficheiro
+  const nome = $('nomeficheiro').value.replace(/[\\/:*?"<>|]/g,'').replace(/\.json$/i,'').trim() || 'definicoes';
   const campos = Object.fromEntries(DEF.map(id => [id, $(id).value]));
   const b = new Blob([JSON.stringify({tipo:'cromo-clube', campos, simboloURL, cenarioURL, fundoPosto})], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(b);
-  a.download = 'definicoes.json';
+  a.download = `${nome}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   $('estado').textContent = 'Definições exportadas.';
